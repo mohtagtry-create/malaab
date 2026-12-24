@@ -17,12 +17,7 @@ jobs:
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application android:usesCleartextTraffic="true"|; s|android:label="malaab"|android:label="ملعب"|' $M
       - run: flutter pub get && dart run flutter_launcher_icons
-      - run: flutter build apk --release --dart-define=HOST="$HOST" --dart-define=USER="$XUSER" --dart-define=PASS="$PASS" --dart-define=M3U="$M3U"
-        env:
-          HOST: ${{ secrets.HOST }}
-          XUSER: ${{ secrets.XUSER }}
-          PASS: ${{ secrets.PASS }}
-          M3U: ${{ secrets.M3U }}
+      - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: malaab-apk

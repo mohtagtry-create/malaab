@@ -28,10 +28,6 @@ class Game {
   bool get upcoming => state == 'pre';
 }
 
-const _host = String.fromEnvironment('HOST');
-const _user = String.fromEnvironment('USER');
-const _pass = String.fromEnvironment('PASS');
-const _m3uUrl = String.fromEnvironment('M3U');
 
 Future<String> _get(Uri u) async {
   final r = await http.get(u).timeout(const Duration(seconds: 20));
@@ -43,29 +39,50 @@ List<Channel> known = [];
 Future<List<Channel>>? _loading;
 Future<List<Channel>> loadChannels() => _loading ??= _loadChannels().whenComplete(() => _loading = null);
 
+// All servers are embedded in the app (no Xtream, no secrets, no build-time config).
+// Every URL is fetched in parallel on each refresh; dead ones are skipped silently,
+// so the list renews itself whenever a source updates or dies.
+const List<String> kServers = [
+  'https://iptv-org.github.io/iptv/index.m3u',
+  'https://iptv-org.github.io/iptv/categories/sports.m3u',
+  'https://iptv-org.github.io/iptv/categories/news.m3u',
+  'https://iptv-org.github.io/iptv/categories/movies.m3u',
+  'https://iptv-org.github.io/iptv/categories/entertainment.m3u',
+  'https://iptv-org.github.io/iptv/categories/kids.m3u',
+  'https://iptv-org.github.io/iptv/categories/music.m3u',
+  'https://iptv-org.github.io/iptv/categories/documentary.m3u',
+  'https://iptv-org.github.io/iptv/countries/ae.m3u',
+  'https://iptv-org.github.io/iptv/countries/sa.m3u',
+  'https://iptv-org.github.io/iptv/countries/eg.m3u',
+  'https://iptv-org.github.io/iptv/countries/qa.m3u',
+  'https://iptv-org.github.io/iptv/countries/kw.m3u',
+  'https://iptv-org.github.io/iptv/countries/ma.m3u',
+  'https://iptv-org.github.io/iptv/countries/dz.m3u',
+  'https://iptv-org.github.io/iptv/countries/tn.m3u',
+  'https://iptv-org.github.io/iptv/countries/iq.m3u',
+  'https://iptv-org.github.io/iptv/countries/jo.m3u',
+  'https://iptv-org.github.io/iptv/countries/lb.m3u',
+  'https://iptv-org.github.io/iptv/countries/ps.m3u',
+  'https://iptv-org.github.io/iptv/countries/ye.m3u',
+  'https://iptv-org.github.io/iptv/countries/om.m3u',
+  'https://iptv-org.github.io/iptv/countries/bh.m3u',
+  'https://iptv-org.github.io/iptv/countries/uk.m3u',
+  'https://iptv-org.github.io/iptv/countries/us.m3u',
+  'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
+];
+
 Future<List<Channel>> _loadChannels() async {
   final seen = <String>{};
   final out = <Channel>[];
-  void addAll(Iterable<Channel> cs) {
-    for (final c in cs) {
-      if (seen.add(c.url)) out.add(c);
-    }
-  }
-
-  Future<void> trySrc(Future<List<Channel>> Function() f) async {
+  Future<void> fetchOne(String url) async {
     try {
-      addAll(await f());
-    } catch (_) {}
+      final text = await _get(Uri.parse('$url${url.contains('?') ? '&' : '?'}t=${DateTime.now().millisecondsSinceEpoch}'));
+      for (final c in await compute(parseM3u, text)) {
+        if (seen.add(c.url)) out.add(c);
+      }
+    } catch (_) {} // one dead server must not kill the rest
   }
-
-  if (_host.isNotEmpty) await trySrc(_xtream);
-  if (_m3uUrl.isNotEmpty) await trySrc(_m3u);
-  if (out.isEmpty) {
-    await trySrc(() async => compute(parseM3u, await _get(Uri.parse('https://iptv-org.github.io/iptv/index.m3u'))));
-  }
-  if (out.isEmpty) {
-    await trySrc(() async => compute(parseM3u, await _get(Uri.parse('https://iptv-org.github.io/iptv/categories/sports.m3u'))));
-  }
+  await Future.wait([for (final u in kServers) fetchOne(u)]);
   if (out.isNotEmpty) return known = out;
   if (known.isNotEmpty) return known; // keep last good list instead of an empty screen
   throw 'تعذر تحميل القنوات، تحقق من الإنترنت';
@@ -107,33 +124,7 @@ Future<Channel?> pickForGame(List<Channel> all) async {
   return ranked.first;
 }
 
-Future<List<Channel>> _xtream() async {
-  final host = _host.trim().replaceAll(RegExp(r'/+$'), '');
-  const user = _user, pass = _pass, ext = 'm3u8';
-  if (host.isEmpty) return [];
-  Future<List> api(String action) async {
-    final u = Uri.parse('$host/player_api.php').replace(
-        queryParameters: {'username': user, 'password': pass, 'action': action});
-    final j = jsonDecode(await _get(u));
-    if (j is! List) throw 'الخدمة غير متاحة الآن، حاول لاحقاً';
-    return j;
-  }
 
-  final cats = {
-    for (final c in await api('get_live_categories')) '${c['category_id']}': '${c['category_name']}'
-  };
-  final base = '$host/live/${Uri.encodeComponent(user)}/${Uri.encodeComponent(pass)}';
-  return [
-    for (final s in await api('get_live_streams'))
-      Channel('${s['name']}', '$base/${s['stream_id']}.$ext',
-          cats['${s['category_id']}'] ?? 'أخرى', '${s['stream_icon'] ?? ''}')
-  ];
-}
-
-Future<List<Channel>> _m3u() async {
-  final url = _m3uUrl.trim();
-  return compute(parseM3u, await _get(Uri.parse(url)));
-}
 
 List<Channel> parseM3u(String text) {
   final out = <Channel>[];
