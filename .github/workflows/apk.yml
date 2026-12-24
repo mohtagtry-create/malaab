@@ -1,0 +1,35 @@
+name: apk
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: subosito/flutter-action@v2
+        with: {channel: stable}
+      - run: python3 tool/check_espn.py | tee espn-check.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: espn-check, path: espn-check.txt}
+      - run: flutter create --platforms=android --org com.malaab --project-name malaab .
+      - run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application android:usesCleartextTraffic="true"|; s|android:label="malaab"|android:label="ملعب"|' $M
+      - run: flutter pub get && dart run flutter_launcher_icons
+      - run: flutter build apk --release --dart-define=HOST="$HOST" --dart-define=USER="$XUSER" --dart-define=PASS="$PASS" --dart-define=M3U="$M3U"
+        env:
+          HOST: ${{ secrets.HOST }}
+          XUSER: ${{ secrets.XUSER }}
+          PASS: ${{ secrets.PASS }}
+          M3U: ${{ secrets.M3U }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: malaab-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger
+      - uses: reactivecircus/android-emulator-runner@v2
+        continue-on-error: true
+        with: {api-level: 30, arch: x86_64, script: bash tool/shots.sh}
+      - uses: actions/upload-artifact@v4
+        with: {name: screenshots, path: "*.png"}
