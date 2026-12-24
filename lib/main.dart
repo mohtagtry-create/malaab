@@ -138,7 +138,22 @@ class _ShellState extends State<Shell> {
   ];
   int page = 0;
   bool failed = false;
+  Timer? _chanTimer;
   late Future<List<Channel>> channels = load();
+
+  @override
+  void initState() {
+    super.initState();
+    _chanTimer = Timer.periodic(const Duration(minutes: 10), (_) {
+      if (mounted) setState(() => channels = load());
+    });
+  }
+
+  @override
+  void dispose() {
+    _chanTimer?.cancel();
+    super.dispose();
+  }
   Future<List<Channel>> load() {
     failed = false;
     return loadChannels()
@@ -243,6 +258,7 @@ Future<void> watchGame(BuildContext context, Future<List<Channel>> channels, Gam
         }
       }
     }
+    c ??= await pickForGame(all);
     c ??= await Navigator.push<Channel>(
         context,
         MaterialPageRoute(

@@ -34,18 +34,77 @@ const _pass = String.fromEnvironment('PASS');
 const _m3uUrl = String.fromEnvironment('M3U');
 
 Future<String> _get(Uri u) async {
-  final r = await http.get(u).timeout(const Duration(seconds: 90));
+  final r = await http.get(u).timeout(const Duration(seconds: 20));
   if (r.statusCode != 200) throw 'خطأ من السيرفر: ${r.statusCode}';
   return utf8.decode(r.bodyBytes, allowMalformed: true);
 }
 
 List<Channel> known = [];
-Future<List<Channel>> loadChannels() async {
-  final out = <Channel>[...await (_m3uUrl.isNotEmpty ? _m3u() : _xtream())];
-  if (_host.isEmpty && _m3uUrl.isEmpty) {
-    out.addAll(await compute(parseM3u, await _get(Uri.parse('https://iptv-org.github.io/iptv/index.m3u'))));
+Future<List<Channel>>? _loading;
+Future<List<Channel>> loadChannels() => _loading ??= _loadChannels().whenComplete(() => _loading = null);
+
+Future<List<Channel>> _loadChannels() async {
+  final seen = <String>{};
+  final out = <Channel>[];
+  void addAll(Iterable<Channel> cs) {
+    for (final c in cs) {
+      if (seen.add(c.url)) out.add(c);
+    }
   }
-  return known = out;
+
+  Future<void> trySrc(Future<List<Channel>> Function() f) async {
+    try {
+      addAll(await f());
+    } catch (_) {}
+  }
+
+  if (_host.isNotEmpty) await trySrc(_xtream);
+  if (_m3uUrl.isNotEmpty) await trySrc(_m3u);
+  if (out.isEmpty) {
+    await trySrc(() async => compute(parseM3u, await _get(Uri.parse('https://iptv-org.github.io/iptv/index.m3u'))));
+  }
+  if (out.isEmpty) {
+    await trySrc(() async => compute(parseM3u, await _get(Uri.parse('https://iptv-org.github.io/iptv/categories/sports.m3u'))));
+  }
+  if (out.isNotEmpty) return known = out;
+  if (known.isNotEmpty) return known; // keep last good list instead of an empty screen
+  throw 'تعذر تحميل القنوات، تحقق من الإنترنت';
+}
+
+// Arabic-first ranking: beIN, then Arabic-script names, then SSC / Abu Dhabi / Dubai / Al-Kass...
+int _chanScore(Channel c) {
+  final n = c.name.toLowerCase();
+  if (n.contains('bein') || n.contains('بين')) return 100;
+  if (RegExp(r'[\u0600-\u06FF]').hasMatch(c.name)) return 80;
+  if (['ssc', 'روشن', 'أبوظبي', 'ابوظبي', 'دبي', 'الكأس', 'الكويت', 'الرياضية', 'on time', 'on sport', 'النيل']
+      .any((k) => n.contains(k))) return 70;
+  if (n.contains('sport') || n.contains('رياضة') || n.contains('football')) return 40;
+  return 10;
+}
+
+List<Channel> rankChannels(List<Channel> all) => [...all]..sort((a, b) => _chanScore(b).compareTo(_chanScore(a)));
+
+Future<bool> _probe(String url) async {
+  try {
+    final r = await http.head(Uri.parse(url)).timeout(const Duration(seconds: 5));
+    if (r.statusCode < 400) return true;
+  } catch (_) {}
+  try {
+    final r = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 5));
+    return r.statusCode < 400;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Pick the best Arabic channel whose link actually answers; fall back to the top-ranked one.
+Future<Channel?> pickForGame(List<Channel> all) async {
+  if (all.isEmpty) return null;
+  final ranked = rankChannels(all);
+  for (final c in ranked.take(4)) {
+    if (await _probe(c.url)) return c;
+  }
+  return ranked.first;
 }
 
 Future<List<Channel>> _xtream() async {
